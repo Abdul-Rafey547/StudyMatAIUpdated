@@ -1,6 +1,6 @@
 """
 StudyMate AI - Groq Cloud Provider
-Supports ultra-fast Llama 3.3 70B, Llama 3.1 8B, Mixtral 8x7B, Gemma 2, etc.
+Supports ultra-fast Llama 3.3 70B, GPT-OSS 120B, Qwen 2.5 72B, Mixtral, etc.
 """
 from typing import Optional, Dict, Any
 from .base import BaseAIProvider
@@ -9,13 +9,30 @@ class GroqProvider(BaseAIProvider):
     provider_id = "groq"
     display_name = "Groq Cloud"
     default_model = "openai/gpt-oss-120b"
-    fallback_models = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
+    fallback_models = ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
+
+    MODEL_ALIASES = {
+        "gpt-oss-120b": "openai/gpt-oss-120b",
+        "120b": "openai/gpt-oss-120b",
+        "gpt-oss-20b": "openai/gpt-oss-20b",
+        "20b": "openai/gpt-oss-20b",
+        "qwen": "qwen/qwen3.8-27b",
+        "qwen3.8": "qwen/qwen3.8-27b",
+        "qwen3.8-27b": "qwen/qwen3.8-27b",
+        "llama3.3": "llama-3.3-70b-versatile",
+        "llama-3.3": "llama-3.3-70b-versatile",
+        "llama-3.3-70b": "llama-3.3-70b-versatile",
+        "llama3.1": "llama-3.1-8b-instant",
+        "llama-3.1": "llama-3.1-8b-instant",
+    }
 
     def generate_response(self, prompt: str, system_prompt: Optional[str] = None, model: Optional[str] = None, **kwargs) -> str:
         if not self.is_configured():
             raise ValueError("Groq API key is missing or not configured.")
 
-        requested_model = (model or self.model_name or self.default_model).strip()
+        raw_model = (model or self.model_name or self.default_model).strip()
+        requested_model = self.MODEL_ALIASES.get(raw_model.lower(), raw_model)
+
         models_to_try = [requested_model]
         for fb in self.fallback_models:
             if fb not in models_to_try:

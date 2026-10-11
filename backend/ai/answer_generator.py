@@ -53,14 +53,13 @@ def generate_local_fallback(task_dict: Dict[str, Any], action: Optional[str] = N
     if action and topic:
         return (
             f"### {action.capitalize()}: {topic.capitalize()}\n\n"
-            f"#### Overview & Core Concepts\n"
-            f"- **Subject Area**: {topic}\n"
-            f"- **Summary**: An academic synthesis detailing fundamental principles, practical applications, and key mechanisms related to {topic}.\n\n"
-            f"#### Detailed Breakdown\n"
-            f"1. **Core Concept Definition**: Fundamental theoretical framework and mathematical/algorithmic context.\n"
-            f"2. **Practical Application**: Real-world scenarios, case studies, and code/computational implementations.\n"
-            f"3. **Key Takeaways & Review**: Critical points for exams, assignments, and practical coursework.\n\n"
-            f"*(Generated via StudyMate AI Local Engine. Configure your AI API key in Settings or `.env` for real-time model completions)*"
+            f"1. Overview and Core Concepts\n"
+            f"Subject Area: {topic}\n"
+            f"Summary: An academic synthesis detailing fundamental principles, practical applications, and key mechanisms related to {topic}.\n\n"
+            f"2. Detailed Breakdown\n"
+            f"Fundamental theoretical framework and mathematical/algorithmic context.\n"
+            f"Practical Application: Real-world scenarios, case studies, and computational implementations.\n"
+            f"Key Takeaways and Review: Critical points for exams, assignments, and practical coursework.\n"
         )
 
     title = task_dict.get('title', 'Assignment')
@@ -69,31 +68,30 @@ def generate_local_fallback(task_dict: Dict[str, Any], action: Optional[str] = N
 
     if task_type == 'QUIZ':
         return f"""### StudyMate AI - Generated Quiz Solutions
-**Quiz:** {title}
+Quiz: {title}
 
-**Question 1:**
-- **Answer:** Option B
-- **Explanation:** Based on standard academic definitions and course material, this is the most accurate solution.
+Question 1:
+Answer: Option B
+Explanation: Based on standard academic definitions and course material, this is the most accurate solution.
 
-**Question 2:**
-- **Answer:** Option A
-- **Explanation:** Derived by applying the fundamental principles described in the problem statement.
-
-*(Note: Provide a Google, Claude, Groq, or OpenAI API key in Settings or `.env` to enable full live LLM generation)*"""
+Question 2:
+Answer: Option A
+Explanation: Derived by applying the fundamental principles described in the problem statement.
+"""
 
     return f"""### StudyMate AI - Solution Draft
-**Task:** {title}
+Task: {title}
 
-#### 1. Problem Overview & Analysis
+1. Problem Overview and Analysis
 The assignment requires addressing:
-> {description[:200] + '...' if len(description) > 200 else description}
+{description[:200] + '...' if len(description) > 200 else description}
 
-#### 2. Key Objectives & Methodology
-- Step 1: Theoretical foundation and requirements mapping.
-- Step 2: Implementation / Core argumentation.
-- Step 3: Result validation and synthesis.
+2. Key Objectives and Methodology
+Step 1: Theoretical foundation and requirements mapping.
+Step 2: Implementation and core argumentation.
+Step 3: Result validation and synthesis.
 
-#### 3. Proposed Solution
+3. Proposed Solution
 ```python
 # Solution blueprint generated for {title}
 def solve_coursework():
@@ -102,7 +100,6 @@ def solve_coursework():
     return True
 ```
 
-#### 4. Conclusion & Summary
+4. Conclusion and Summary
 This drafted response addresses the fundamental rubric criteria. Please review and refine the solution in the Solution Editor before final submission.
-
-*(Note: Configure your Google Gemini, Claude, Groq, or OpenAI API key in `.env` or Settings to activate full live LLM generation)*"""
+"""

@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'backend'))
 from ai.ai_service import generate_answer_for_task, generate_study_material
 from ai.prompt_manager import build_assignment_prompt, build_quiz_prompt
 from ai.answer_validator import validate_answer
+from ai.humanizer import humanize_academic_text
 
 from ai.providers import (
     get_provider,
@@ -51,6 +52,49 @@ class AITestCase(unittest.TestCase):
         self.assertIsInstance(material, str)
         self.assertTrue(len(material) > 0)
         self.assertIn("Dijkstra", material)
+
+    def test_humanizer_removes_ai_artifacts(self):
+        raw_ai_text = """## Introduction to AI
+**Course:** CS 101
+**Word Count:** ~500
+
+---
+
+### 1. Fundamentals
+Artificial intelligence is an **interdisciplinary field** — combining software and hardware.
+
+| Application | Field | Benefit |
+|---|---|---|
+| Image Classifier | Healthcare | Early cancer detection |
+| Autonomous Car | Transport | Reduced accidents |
+
+* **Point 1:** Fast and accurate.
+* **Point 2:** Low marginal cost.
+
+---
+
+### 2. Code Example
+```python
+# Code block test
+result = 5 * 10
+```
+"""
+        cleaned = humanize_academic_text(raw_ai_text)
+        # Check no horizontal rules
+        self.assertNotIn('---', cleaned)
+        # Check no markdown table pipes
+        self.assertNotIn('|---|', cleaned)
+        # Check no em-dashes
+        self.assertNotIn('—', cleaned)
+        self.assertNotIn('–', cleaned)
+        # Check no bold asterisks in body text
+        self.assertNotIn('**interdisciplinary field**', cleaned)
+        self.assertIn('interdisciplinary field', cleaned)
+        # Check that protected code blocks preserve code multiplication *
+        self.assertIn('result = 5 * 10', cleaned)
+        # Check table contents were converted into flowing text
+        self.assertIn('Image Classifier', cleaned)
+        self.assertIn('Early cancer detection', cleaned)
 
     def test_provider_factory_and_classes(self):
         gemini = get_provider("google", api_key="test-key")
