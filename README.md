@@ -118,3 +118,16 @@ StudyMateAI/
 ├── TUTORIAL.txt                   # Step-by-step user guide & manual
 └── requirements.txt               # Python package dependencies
 ```
+
+
+## Study Materials, AI Study Tools & Quiz Preparation (Moodle)
+
+**Detection & extraction (backend only).** Resources are discovered through the Moodle REST API first (DOM scanning is a fallback) and deduplicated by Moodle IDs and file hash. Authenticated downloads happen in the backend; the Moodle token is never sent to the extension. Extraction supports PDF, DOCX, PPTX, TXT, HTM and Moodle Book/Page. Statuses: Pending, Processing, Completed, Failed, OCR required, Unsupported format. Scanned image-only PDFs are flagged `OCR required`; no text is invented.
+
+**AI study tools** (Study Materials tab, workbench): Summarize, Explain, Revision Notes, MCQs, Short-answer questions, Revision Guide, Flashcards, Ask a Question (answers are grounded in the document). Results show the provider/model used, any fallback, and page/slide sources.
+
+**Quizzes tab.** Lists Moodle quizzes with open/close dates, availability and attempts. `Preparation` shows Moodle facts separately from inferred focus topics, and generates a StudyMate practice quiz (MCQ, True/False, Short) from your extracted course materials. It does not read or reveal real Moodle quiz questions. Practice results include a scored review, weak topics, recommendations and history. Short answers are graded by approximate keyword match.
+
+**Limitations:** OCR is not bundled; password-protected or malformed files are reported as Failed. Practice quizzes need at least one material with extracted content and a configured AI provider.
+
+**Tests:** `python -m unittest discover -s tests` (pytest is not required). The dashboard UI has no automated tests; use the manual checklist in TUTORIAL.txt.

@@ -421,3 +421,24 @@ A: No. StudyMate AI strictly enforces a zero-token frontend design. All Moodle
 ================================================================================
                       StudyMate AI – Smarter Learning for Moodle
 ================================================================================
+
+
+================================================================================
+STUDY MATERIALS, AI STUDY TOOLS & QUIZ PREPARATION - MANUAL CHECKLIST
+================================================================================
+1. Click Refresh on the dashboard to scan Moodle (requires the web service token
+   in backend .env and permission to read course contents).
+2. Study Materials tab: each card shows type, course, size, extraction status,
+   classification and last updated. Click "Extract Content" on a PDF/DOCX/PPTX.
+   Expected: status becomes Completed. A scanned PDF shows "OCR required".
+3. Click Summarize / Generate Notes / Practice Questions, or "Study with AI" for
+   Flashcards and "Ask a Question" (type the question in the box first).
+   Expected: result header shows provider/model and sources; a fallback is flagged.
+4. Quizzes tab: cards show open/close dates, availability and attempts.
+   Click "Preparation": Moodle facts are separate from inferred topics.
+5. Choose difficulty and counts, click "Generate practice quiz", answer all
+   questions, Submit. Expected: score, per-question review with explanations,
+   weak topics and recommendations. This is a StudyMate practice quiz only.
+6. Re-run Refresh: no duplicate materials should appear; replaced files are
+   re-extracted, unchanged files are not.
+7. Run backend tests: python -m unittest discover -s tests

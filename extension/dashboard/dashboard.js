@@ -310,6 +310,10 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             const topic = els.resourceTopicInput ? els.resourceTopicInput.value.trim() : '';
+            if (selectedResourceAction === 'ask' && !topic) {
+                StudyMateNotification.warning('Type your question in the box above, then click Study with AI.');
+                return;
+            }
             const actionLabels = {
                 'summarize': 'Summarizing',
                 'explain': 'Explaining topic from',
@@ -329,6 +333,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         resource_id: selectedResource.id || selectedResource.resource_id,
                         action: selectedResourceAction,
                         topic: topic,
+                        question: selectedResourceAction === 'ask' ? topic : undefined,
                         text: selectedResource.extracted_text || ''
                     }
                 });
@@ -337,7 +342,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (els.workbenchResultArea) els.workbenchResultArea.style.display = 'block';
                     if (els.workbenchResultText) els.workbenchResultText.textContent = res.material;
                     if (els.workbenchResultHeader) {
-                        els.workbenchResultHeader.textContent = `${res.action ? res.action.toUpperCase() : 'AI STUDY'} RESULT`;
+                        let hdr = `${res.action ? res.action.toUpperCase() : 'AI STUDY'} RESULT`;
+                        if (res.provider) hdr += ` | ${res.provider}${res.model ? ' / ' + res.model : ''}`;
+                        if (res.fallback_used) hdr += ` | FALLBACK USED${res.provider_error ? ' (' + res.provider_error + ')' : ''}`;
+                        if (res.sources && res.sources.length) hdr += ` | Sources: ${[...new Set(res.sources)].join(', ')}`;
+                        els.workbenchResultHeader.textContent = hdr;
                     }
                     StudyMateNotification.success(`AI Study material generated successfully!`);
                 } else if (res && res.ocr_required) {
