@@ -10,6 +10,7 @@ from typing import Dict, List, Optional, Any, Tuple
 from config import Config
 from database.database import get_db_connection
 from moodle.moodle_client import MoodleClient
+from moodle.resource_discovery import build_items_for_module, build_items_for_assignment
 from utils.helpers import sanitize_html
 from utils.logger import get_logger
 
@@ -116,12 +117,14 @@ class MoodleScanner:
 
             # 2. Build course module visibility & metadata index via core_course_get_contents
             cm_metadata: Dict[str, Dict[str, Any]] = {}  # "assign_1" -> metadata
+            all_modules: List[Tuple[int, Dict[str, Any]]] = []
             for cid in course_ids:
                 sections = self.client.get_course_contents(cid)
                 for sec in sections:
                     for mod in sec.get('modules', []):
                         mod_name = mod.get('modname', '')
                         instance_id = mod.get('instance')
+                        all_modules.append((cid, mod))
                         key = f"{mod_name}_{instance_id}"
                         cm_metadata[key] = {
                             'cmid': mod.get('id'),
@@ -292,65 +295,99 @@ class MoodleScanner:
                 if task_row:
                     scanned_task_ids.append(task_row)
 
-            # 5. Fetch Study Resources (File resources, Pages, Books)
+            # 5. Discover Study Resources (API-first: course contents + resource list + assignment attachments)
             raw_resources = self.client.get_resources(course_ids)
             scanned_res_ids: List[int] = []
+            base_url = self.client.base_url
 
+            module_index: Dict[Tuple[str, str], Tuple[int, Dict[str, Any]]] = {}
+            for cid, mod in all_modules:
+                module_index[(mod.get('modname', ''), str(mod.get('instance')))] = (cid, mod)
+
+            intro_by_instance: Dict[str, str] = {}
             for r in raw_resources:
-                res_id = r.get('id')
-                c_id = r.get('course')
-                db_cid = db_course_map.get(c_id)
+                inst = str(r.get('id'))
+                intro_by_instance[inst] = sanitize_html(r.get('intro', ''))
+                legacy_files = [dict(f, type='file') for f in (r.get('contentfiles') or [])]
+                existing_cid_mod = module_index.get(('resource', inst))
+                has_files = bool(existing_cid_mod and any(
+                    c.get('type') == 'file' for c in (existing_cid_mod[1].get('contents') or [])))
+                if legacy_files and not has_files:
+                    base_mod = dict(existing_cid_mod[1]) if existing_cid_mod else {
+                        'modname': 'resource', 'instance': r.get('id'),
+                        'id': r.get('coursemodule'), 'name': r.get('name')}
+                    base_mod['contents'] = legacy_files
+                    module_index[('resource', inst)] = (r.get('course'), base_mod)
 
-                cm_info = cm_metadata.get(f"resource_{res_id}", {})
-                cmid = r.get('coursemodule') or cm_info.get('cmid')
-                moodle_page_url = f"{self.client.base_url}/mod/resource/view.php?id={cmid}" if cmid else ''
+            discovered: List[Dict[str, Any]] = []
+            for (modname, inst), (cid, mod) in module_index.items():
+                discovered.extend(build_items_for_module(
+                    mod, cid, base_url,
+                    intro=intro_by_instance.get(inst, '') if modname == 'resource' else sanitize_html(mod.get('description', ''))))
+            for a in raw_assignments:
+                a_cm = cm_metadata.get(f"assign_{a.get('id')}", {})
+                discovered.extend(build_items_for_assignment(
+                    a, a.get('course_id') or a.get('course'), base_url,
+                    cmid=a_cm.get('cmid') or a.get('cmid')))
 
-                title = (r.get('name') or 'Study Material').strip()
-                description = sanitize_html(r.get('intro', ''))
+            seen_keys = set()
+            for item in discovered:
+                key = (item['moodle_url'], item['moodle_resource_id'])
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                db_cid = db_course_map.get(item['moodle_course_id'])
+                if db_cid is None:
+                    continue
 
-                files = r.get('contentfiles', [])
-                file_info = files[0] if files else {}
-                file_name = file_info.get('filename', '')
-                file_size_bytes = file_info.get('filesize', 0)
-                file_url = file_info.get('fileurl', '')
-                mime_type = file_info.get('mimetype', '')
+                existing = self._find_resource(c_cursor, item['moodle_url'], item['moodle_resource_id'], db_cid)
+                changed = bool(existing and item['file_modified'] and
+                               int(existing['file_modified'] or 0) != item['file_modified'])
+                extracted_text, is_scanned_img = "", 0
+                if existing and not changed:
+                    extracted_text = existing['extracted_text'] or ""
+                    is_scanned_img = existing['is_scanned_image'] or 0
 
-                # Determine type
-                r_type = 'FILE'
-                lower_name = file_name.lower()
-                if lower_name.endswith('.pdf') or 'pdf' in mime_type.lower():
-                    r_type = 'PDF'
-                elif lower_name.endswith('.docx') or lower_name.endswith('.doc'):
-                    r_type = 'DOCX'
-                elif lower_name.endswith('.pptx') or lower_name.endswith('.ppt'):
-                    r_type = 'PPTX'
-                elif lower_name.endswith('.txt'):
-                    r_type = 'TXT'
+                needs_extract = (existing is None or changed or
+                                 (not extracted_text and not is_scanned_img))
+                if (extract_text and needs_extract and item['direct_url'] and
+                        item['availability_status'] == 'AVAILABLE' and
+                        item['resource_type'] in ('PDF', 'DOCX', 'TXT')):
+                    extracted_text, is_scanned_img = self._extract_resource_text(
+                        item['direct_url'], item['resource_type'])
 
-                file_size_str = f"{round(file_size_bytes / 1024, 1)} KB" if file_size_bytes > 0 else ""
-
-                # Download content & extract text if requested
-                extracted_text = ""
-                is_scanned_img = 0
-
-                if extract_text and file_url:
-                    extracted_text, is_scanned_img = self._extract_resource_text(file_url, r_type)
+                if extracted_text:
+                    ext_status = 'Completed'
+                elif is_scanned_img:
+                    ext_status = 'OCR required'
+                else:
+                    ext_status = 'Pending'
 
                 res_row = self._sync_resource_record(
                     c_cursor,
                     course_id=db_cid,
-                    moodle_resource_id=str(res_id),
-                    title=title,
-                    resource_type=r_type,
-                    file_name=file_name,
-                    mime_type=mime_type,
-                    file_size=file_size_str,
-                    description=description,
-                    moodle_url=moodle_page_url or file_url,
-                    direct_url=file_url,
-                    availability_status='AVAILABLE',
+                    moodle_resource_id=item['moodle_resource_id'],
+                    title=item['title'],
+                    resource_type=item['resource_type'],
+                    file_name=item['file_name'],
+                    mime_type=item['mime_type'],
+                    file_size=item['file_size'],
+                    description=item['description'],
+                    moodle_url=item['moodle_url'],
+                    direct_url=item['direct_url'],
+                    availability_status=item['availability_status'],
                     extracted_text=extracted_text,
-                    is_scanned_image=is_scanned_img
+                    is_scanned_image=is_scanned_img,
+                    replace_text=changed,
+                    extra={
+                        'cmid': item.get('cmid'), 'module_type': item.get('module_type'),
+                        'file_extension': item.get('file_extension'),
+                        'file_size_bytes': item.get('file_size_bytes', 0),
+                        'file_modified': item.get('file_modified', 0),
+                        'availability_info': item.get('availability_info', ''),
+                        'extraction_status': ext_status,
+                        'moodle_course_id': item.get('moodle_course_id'),
+                    }
                 )
                 if res_row:
                     scanned_res_ids.append(res_row)
@@ -571,47 +608,66 @@ class MoodleScanner:
                   is_actionable_pending, resubmission_allowed, moodle_url, lms_instance))
             return cursor.lastrowid
 
-    def _sync_resource_record(self, cursor, course_id: int, moodle_resource_id: str,
-                              title: str, resource_type: str, file_name: str, mime_type: str,
-                              file_size: str, description: str, moodle_url: str, direct_url: str,
-                              availability_status: str, extracted_text: str, is_scanned_image: int) -> Optional[int]:
-        """
-        Deduplicate and insert/update resource record.
-        """
-        existing = None
+    @staticmethod
+    def _find_resource(cursor, moodle_url: str, moodle_resource_id: str, course_id: int):
+        """Look up an existing resource by URL first, then by stable Moodle id within the course."""
         if moodle_url:
             cursor.execute("SELECT * FROM resources WHERE moodle_url = ?", (moodle_url,))
-            existing = cursor.fetchone()
-
-        if not existing and moodle_resource_id:
+            row = cursor.fetchone()
+            if row:
+                return row
+        if moodle_resource_id:
             cursor.execute(
                 "SELECT * FROM resources WHERE moodle_resource_id = ? AND course_id = ?",
                 (moodle_resource_id, course_id)
             )
-            existing = cursor.fetchone()
+            return cursor.fetchone()
+        return None
+
+    def _sync_resource_record(self, cursor, course_id: int, moodle_resource_id: str,
+                              title: str, resource_type: str, file_name: str, mime_type: str,
+                              file_size: str, description: str, moodle_url: str, direct_url: str,
+                              availability_status: str, extracted_text: str, is_scanned_image: int,
+                              replace_text: bool = False,
+                              extra: Optional[Dict[str, Any]] = None) -> Optional[int]:
+        """
+        Deduplicate and insert/update resource record.
+        replace_text=True (teacher replaced the file) discards the old extracted text.
+        """
+        extra = extra or {}
+        extra_cols = ['cmid', 'module_type', 'file_extension', 'file_size_bytes', 'file_modified',
+                      'availability_info', 'extraction_status', 'moodle_course_id']
+        extra_vals = [extra.get(c) for c in extra_cols]
+        existing = self._find_resource(cursor, moodle_url, moodle_resource_id, course_id)
 
         if existing:
             res_id = existing['resource_id']
-            saved_text = extracted_text or existing['extracted_text'] or ''
-            cursor.execute("""
+            if replace_text:
+                saved_text = extracted_text or ''
+            else:
+                saved_text = extracted_text or existing['extracted_text'] or ''
+            set_extra = ', '.join(f"{c} = ?" for c in extra_cols)
+            cursor.execute(f"""
                 UPDATE resources
                 SET course_id = ?, moodle_resource_id = ?, title = ?, resource_type = ?,
                     file_name = ?, mime_type = ?, file_size = ?,
                     description = ?, direct_url = ?, availability_status = ?,
-                    extracted_text = ?, is_scanned_image = ?, updated_at = CURRENT_TIMESTAMP
+                    extracted_text = ?, is_scanned_image = ?, {set_extra},
+                    content_hash = CASE WHEN ? THEN NULL ELSE content_hash END,
+                    updated_at = CURRENT_TIMESTAMP
                 WHERE resource_id = ?
             """, (course_id, moodle_resource_id, title, resource_type, file_name, mime_type, file_size,
                   description, direct_url, availability_status,
-                  saved_text, is_scanned_image, res_id))
+                  saved_text, is_scanned_image, *extra_vals, 1 if replace_text else 0, res_id))
             return res_id
-        else:
-            cursor.execute("""
-                INSERT INTO resources (
-                    course_id, moodle_resource_id, title, resource_type,
-                    file_name, mime_type, file_size, description,
-                    moodle_url, direct_url, availability_status, extracted_text, is_scanned_image
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (course_id, moodle_resource_id, title, resource_type,
-                  file_name, mime_type, file_size, description,
-                  moodle_url, direct_url, availability_status, extracted_text, is_scanned_image))
-            return cursor.lastrowid
+
+        cols = ['course_id', 'moodle_resource_id', 'title', 'resource_type', 'file_name', 'mime_type',
+                'file_size', 'description', 'moodle_url', 'direct_url', 'availability_status',
+                'extracted_text', 'is_scanned_image'] + extra_cols
+        vals = [course_id, moodle_resource_id, title, resource_type, file_name, mime_type,
+                file_size, description, moodle_url, direct_url, availability_status,
+                extracted_text, is_scanned_image] + extra_vals
+        cursor.execute(
+            f"INSERT INTO resources ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+            tuple(vals))
+        return cursor.lastrowid

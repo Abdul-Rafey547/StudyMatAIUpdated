@@ -393,6 +393,11 @@ class MoodleClient(BaseLMSConnector):
 
         url = file_url_or_id
         # If token is needed and not present in url
+        # Only send the token to the configured Moodle host (never to external links)
+        same_host = urllib.parse.urlparse(url).netloc.lower() == urllib.parse.urlparse(self.base_url or '').netloc.lower()
+        if not same_host:
+            logger.warning("[Moodle API] Refusing to download from non-Moodle host")
+            return None
         if self.token and 'token=' not in url:
             delimiter = '&' if '?' in url else '?'
             url = f"{url}{delimiter}token={self.token}"

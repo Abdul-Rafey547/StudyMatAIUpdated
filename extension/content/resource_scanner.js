@@ -23,6 +23,10 @@ window.StudyMate.scanResources = () => {
         const link = container.querySelector('a.aalink, a.activityinstance, .activity-item a, a[href*="/mod/"]');
         if (!link || !link.href) return;
 
+        // A label is plain text, never a document; the real file is its own resource activity.
+        if (container.classList.contains('modtype_label') || container.classList.contains('label') ||
+            link.href.includes('/mod/label/')) return;
+
         const href = link.href;
         if (seenUrls.has(href)) return;
 
@@ -43,7 +47,9 @@ window.StudyMate.scanResources = () => {
         let type = 'FILE';
         let fileName = title;
         const lowerHref = href.toLowerCase();
-        const containerHtml = container.innerHTML.toLowerCase();
+        // Moodle shows file type via icon src/alt, not via the (extensionless) view URL
+        const containerHtml = Array.from(container.querySelectorAll('img'))
+            .map(i => `${i.src} ${i.alt || ''}`.toLowerCase()).join(' ') + ' ' + container.className.toLowerCase();
 
         if (lowerHref.includes('/mod/book/') || container.classList.contains('modtype_book')) {
             type = 'BOOK';

@@ -91,6 +91,29 @@ def init_db():
             except Exception:
                 pass
 
+    # Columns to check for resources table (Moodle MVP: stable ids, change detection, status)
+    resource_columns = {
+        'cmid': 'INTEGER',
+        'module_type': 'TEXT',
+        'file_extension': 'TEXT',
+        'file_size_bytes': 'INTEGER DEFAULT 0',
+        'file_modified': 'INTEGER DEFAULT 0',
+        'content_hash': 'TEXT',
+        'availability_info': 'TEXT',
+        'extraction_status': "TEXT DEFAULT 'Pending'",
+        'extraction_error': 'TEXT',
+        'classification': 'TEXT',
+        'moodle_course_id': 'INTEGER'
+    }
+    c.execute("PRAGMA table_info(resources)")
+    existing_res_cols = [row['name'] for row in c.fetchall()]
+    for col, col_type in resource_columns.items():
+        if col not in existing_res_cols:
+            try:
+                c.execute(f"ALTER TABLE resources ADD COLUMN {col} {col_type}")
+            except Exception:
+                pass
+
     conn.commit()
     conn.close()
 
