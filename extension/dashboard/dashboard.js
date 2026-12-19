@@ -87,6 +87,7 @@ document.addEventListener('DOMContentLoaded', () => {
             'overview': 'Dashboard Overview',
             'tasks': 'All Academic Tasks',
             'materials': 'Course Study Materials & Books',
+            'quizzes': 'Quizzes & Preparation',
             'review': 'Review & Edit AI Solutions',
             'study': 'AI Academic Study Tools',
             'history': 'Submission & Task History',
@@ -96,7 +97,9 @@ document.addEventListener('DOMContentLoaded', () => {
             els.pageTitle.textContent = titles[tabId] || 'Dashboard';
         }
 
-        if (tabId === 'materials') {
+        if (tabId === 'quizzes') {
+            if (window.StudyMateQuizzes) window.StudyMateQuizzes.load();
+        } else if (tabId === 'materials') {
             loadResources();
         } else if (tabId === 'history') {
             loadHistory();
@@ -165,6 +168,7 @@ document.addEventListener('DOMContentLoaded', () => {
             } else {
                 currentResources = [];
             }
+            currentResources = currentResources.map(r => ({ ...r, courseName: r.courseName || r.course_name || r.course }));
             populateCourseFilter();
             renderResourcesGrid();
             if (els.resourcesOverviewCount) {
@@ -232,17 +236,47 @@ document.addEventListener('DOMContentLoaded', () => {
 
         filtered.forEach(resource => {
             const card = ResourceCard.create(resource, {
-                onStudy: (r) => openResourceWorkbench(r),
-                onOpen: (r) => console.log('Opening resource:', r.title)
+                onStudy: (r, action) => openResourceWorkbench(r, action),
+                onOpen: (r) => console.log('Opening resource:', r.title),
+                onExtract: (r, btn) => extractResource(r, btn)
             });
             els.resourcesGrid.appendChild(card);
         });
     }
 
+    async function extractResource(resource, btn) {
+        const id = resource.id || resource.resource_id;
+        if (!id) return;
+        if (btn) btn.disabled = true;
+        StudyMateNotification.info(`Extracting content from "${resource.title}"...`);
+        try {
+            const config = await getConfig();
+            const res = await fetch(`${config.backendUrl}/resources/fetch-content/${id}`, { method: 'POST' });
+            const data = await res.json().catch(() => ({}));
+            if (data.ocr_required) {
+                StudyMateNotification.warning('Scanned image-only PDF: text extraction requires OCR.');
+            } else if (res.ok && data.success) {
+                StudyMateNotification.success('Content extracted.');
+            } else {
+                StudyMateNotification.error(data.error || data.message || 'Extraction failed.');
+            }
+        } catch (e) {
+            console.error('Extract error:', e);
+            StudyMateNotification.error('Could not reach the backend to extract content.');
+        } finally {
+            if (btn) btn.disabled = false;
+            await loadResources();
+        }
+    }
+
     // Resource Study Workbench
-    function openResourceWorkbench(resource) {
+    function openResourceWorkbench(resource, action) {
         selectedResource = resource;
         if (!els.resourceStudyWorkbench) return;
+        if (action) {
+            selectedResourceAction = action;
+            els.resourceToolBtns.forEach(b => b.classList.toggle('active', b.getAttribute('data-action') === action));
+        }
 
         if (els.workbenchDocTitle) els.workbenchDocTitle.textContent = resource.title || resource.file_name || 'Document';
         if (els.workbenchCourseName) els.workbenchCourseName.textContent = resource.courseName || resource.course || 'Course Material';

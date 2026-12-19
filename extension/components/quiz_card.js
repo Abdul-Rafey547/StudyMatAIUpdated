@@ -1,60 +1,56 @@
 /**
  * StudyMate AI - Quiz Card Component
- * Specialized card for displaying quiz information.
+ * Shows Moodle quiz metadata (facts only) and a Preparation entry point.
  */
-
 class QuizCard {
     static create(quiz, options = {}) {
-        const { onStudy, onPractice } = options;
+        const { onPrepare } = options;
+        const id = quiz.task_id || quiz.id || '';
+        const esc = QuizCard.escapeHtml;
+        const avail = String(quiz.availability_status || 'UNKNOWN').toUpperCase();
+        const availClass = avail === 'AVAILABLE' ? 'quiz-badge--ok' : (avail === 'UNKNOWN' ? 'quiz-badge--muted' : 'quiz-badge--warn');
+        const used = quiz.attempts_used;
+        const allowed = quiz.attempts_allowed;
+        const attempts = (allowed === null || allowed === undefined) ? '' :
+            `Attempts: ${used == null ? '?' : used} / ${Number(allowed) === 0 ? 'unlimited' : allowed}`;
+        const limit = quiz.time_limit_seconds ? `${Math.round(quiz.time_limit_seconds / 60)} min limit` : '';
+
         const card = document.createElement('div');
-        card.className = 'quiz-card';
-        card.dataset.quizId = quiz.id || quiz.task_id || '';
-        
-        const statusBadge = TaskCard ? TaskCard.getStatusBadge(quiz.status) : { label: quiz.status || 'Pending', class: 'badge--pending' };
-        
+        card.className = 'quiz-card task-card';
+        card.dataset.quizId = id;
         card.innerHTML = `
-            <div class="quiz-card__header">
-                <div class="quiz-card__icon">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <circle cx="12" cy="12" r="10"/>
-                        <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/>
-                        <line x1="12" y1="17" x2="12.01" y2="17"/>
-                    </svg>
+            <div class="task-card__header">
+                <div class="task-card__info" style="flex:1;min-width:0;">
+                    <h4 class="task-card__title">${esc(quiz.title || 'Untitled Quiz')}</h4>
+                    <p class="task-card__meta">${esc(quiz.course_name || quiz.courseName || quiz.course || 'General')}</p>
                 </div>
-                <div class="quiz-card__info">
-                    <h4>${QuizCard.escapeHtml(quiz.title || 'Untitled Quiz')}</h4>
-                    <p>${quiz.courseName || quiz.course || 'General'}</p>
-                </div>
-                <span class="task-card__badge ${statusBadge.class}">${statusBadge.label}</span>
+                <span class="quiz-badge ${availClass}">${esc(avail)}</span>
             </div>
-            ${quiz.questions && quiz.questions.length ? `
             <div class="quiz-card__meta">
-                <span>📝 ${quiz.questions.length} question${quiz.questions.length !== 1 ? 's' : ''}</span>
-                ${quiz.timeLimit ? `<span>⏱ ${quiz.timeLimit}</span>` : ''}
-                ${quiz.attempts ? `<span>🔄 ${quiz.attempts}</span>` : ''}
-            </div>` : ''}
-            <div class="quiz-card__actions">
-                <button class="task-card__btn task-card__btn--secondary study-btn" data-action="study" data-task-id="${quiz.id || quiz.task_id}">
-                    📖 Study Mode
-                </button>
-                <button class="task-card__btn task-card__btn--primary practice-btn" data-action="practice" data-task-id="${quiz.id || quiz.task_id}">
-                    🧪 Solve / Practice
-                </button>
+                <span>Opens: ${esc(QuizCard.fmtDate(quiz.open_date))}</span>
+                <span>Closes: ${esc(QuizCard.fmtDate(quiz.close_date))}</span>
+                ${limit ? `<span>${esc(limit)}</span>` : ''}
+                ${attempts ? `<span>${esc(attempts)}</span>` : ''}
             </div>
-        `;
-        
-        const studyBtn = card.querySelector('.study-btn');
-        const practiceBtn = card.querySelector('.practice-btn');
-        if (studyBtn && onStudy) studyBtn.addEventListener('click', (e) => { e.stopPropagation(); onStudy(quiz); });
-        if (practiceBtn && onPractice) practiceBtn.addEventListener('click', (e) => { e.stopPropagation(); onPractice(quiz); });
-        
+            <div class="task-card__actions" style="display:flex;gap:8px;margin-top:12px;">
+                <button class="task-card__btn task-card__btn--primary prepare-btn" data-action="prepare">Preparation</button>
+            </div>`;
+
+        const btn = card.querySelector('.prepare-btn');
+        if (btn && onPrepare) btn.addEventListener('click', (e) => { e.stopPropagation(); onPrepare(quiz); });
         return card;
     }
-    
+
+    static fmtDate(iso) {
+        if (!iso) return 'not set';
+        const d = new Date(iso);
+        return isNaN(d.getTime()) ? String(iso) : d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+    }
+
     static escapeHtml(text) {
-        if (!text) return '';
+        if (text === null || text === undefined) return '';
         const div = document.createElement('div');
-        div.textContent = text;
+        div.textContent = String(text);
         return div.innerHTML;
     }
 }
