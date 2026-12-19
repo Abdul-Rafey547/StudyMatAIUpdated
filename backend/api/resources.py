@@ -11,6 +11,7 @@ from ai.ai_service import generate_study_material
 from ai.providers import get_provider
 from config import Config
 from utils.logger import get_logger
+from ai import study_actions as sa
 
 try:
     import pypdf
@@ -367,10 +368,15 @@ def study_resource():
         provider_name = data.get('provider')
         model_name = data.get('model')
         api_key = data.get('api_key')
+        difficulty = (data.get('difficulty') or 'medium').lower()
+        simple = bool(data.get('simple'))
+        question = (data.get('question') or '').strip()
 
-        valid_actions = ['summarize', 'explain', 'notes', 'mcqs', 'practice', 'guide']
+        valid_actions = list(sa.ACTIONS)
         if action not in valid_actions:
             return jsonify({"error": f"Invalid action. Choose from: {', '.join(valid_actions)}"}), 400
+        if action == 'ask' and not question:
+            return jsonify({"error": "Provide a 'question' to ask about the document."}), 400
 
         doc_title = "Study Material"
         course_id = None
@@ -399,57 +405,38 @@ def study_resource():
                 "error": "No readable document text available. Please open or fetch the resource text first."
             }), 400
 
-        chunks = _chunk_text(input_text, max_words=1200)
-        query = f"{action} {topic} {doc_title}"
-        relevant_chunks = _select_relevant_chunks(chunks, query, max_chunks=3)
-        context_text = "\n\n--- SECTION BREAK ---\n\n".join(relevant_chunks)
-
-        action_prompts = {
-            'summarize': f"Summarize the key concepts, core themes, and essential takeaways of the document '{doc_title}'. Include major section headings and bullet points.",
-            'explain': f"Explain the topic '{topic or doc_title}' clearly step-by-step using the context from '{doc_title}'. Give clear examples and cite section/page references where mentioned.",
-            'notes': f"Create structured, high-yield revision study notes from '{doc_title}'. Use hierarchical bullet points, key terms, definitions, and formulas where applicable.",
-            'mcqs': f"Generate 5 Multiple Choice Practice Questions (MCQs) with 4 options each (A, B, C, D), the correct answer, and an explanatory rationale based on '{doc_title}'.",
-            'practice': f"Generate 4 short-answer conceptual practice questions with detailed model answers and grading rubrics based on '{doc_title}'.",
-            'guide': f"Create a comprehensive exam revision guide for '{doc_title}' covering key definitions, major formulas/algorithms, common exam pitfalls, and summary bullet points."
-        }
-
-        task_prompt = action_prompts.get(action, action_prompts['summarize'])
-        if topic and action != 'explain':
-            task_prompt += f"\n\nSpecial Focus Area: {topic}"
-
-        full_prompt = (
-            f"StudyMate AI acting as an academic tutor.\n\n"
-            f"Document Title: {doc_title}\n"
-            f"Action: {action.upper()}\n\n"
-            f"--- RELEVANT DOCUMENT EXCERPTS ---\n"
-            f"{context_text}\n"
-            f"--- END EXCERPTS ---\n\n"
-            f"Task: {task_prompt}\n\n"
-            f"Please structure your response cleanly with clear headings, bullet points, and page/section references where available in the excerpt."
-        )
-
-        system_prompt = (
-            "You are StudyMate AI, an expert academic tutor. You provide clear, rigorous, "
-            "accurate study materials, summaries, explanations, and practice questions strictly based "
-            "on university course materials."
-        )
+        chunks = sa.chunk_with_refs(input_text, max_words=1200)
+        query = f"{question or topic} {doc_title}" if action == 'ask' else f"{action} {topic} {doc_title}"
+        relevant_chunks = sa.select_chunks(chunks, query, max_chunks=3)
+        context_text = sa.build_context(relevant_chunks)
+        sources = [ch['ref'] for ch in relevant_chunks if ch.get('ref')]
+        task_prompt = sa.build_task_prompt(action, doc_title, topic, difficulty, simple, question)
+        full_prompt = sa.build_full_prompt(action, doc_title, context_text, task_prompt)
+        system_prompt = sa.GROUNDED_SYSTEM_PROMPT if action == 'ask' else sa.SYSTEM_PROMPT
 
         selected_provider = (provider_name or Config.AI_PROVIDER or "google").strip().lower()
 
-        if selected_provider == "fallback":
-            material = generate_study_material(action, topic or doc_title, provider_name="fallback")
-        else:
+        used_provider, used_model, fallback_used, provider_error = selected_provider, None, False, None
+        material = None
+        if selected_provider != "fallback":
             try:
                 provider = get_provider(selected_provider, api_key=api_key, model_name=model_name)
                 if provider.is_configured():
-                    logger.info(f"[StudyMate AI] Generating resource {action} via {provider.display_name} for '{doc_title}'...")
+                    logger.info(f"[StudyMate AI] {action} via {provider.display_name} for '{doc_title}'")
+                    used_model = getattr(provider, 'model_name', None)
                     material = provider.generate_response(full_prompt, system_prompt=system_prompt)
                 else:
-                    logger.warning(f"Provider {selected_provider} not configured; using local study fallback.")
-                    material = generate_study_material(action, topic or doc_title, provider_name="fallback")
+                    provider_error = f"Provider '{selected_provider}' is not configured (missing API key)."
             except Exception as e:
                 logger.error(f"Error in study action: {e}")
-                material = generate_study_material(action, topic or doc_title, provider_name="fallback")
+                provider_error = f"{selected_provider} request failed: {e}"
+        if not material:
+            if action == 'ask':
+                return jsonify({"error": provider_error or "An AI provider is required to answer questions.",
+                                "provider": selected_provider, "provider_error": provider_error}), 502
+            material = generate_study_material(action if action in ('summarize', 'explain', 'notes', 'mcqs', 'practice', 'guide') else 'notes',
+                                               topic or doc_title, provider_name="fallback")
+            fallback_used, used_provider, used_model = True, "fallback", None
 
         if not conn:
             conn = get_db_connection()
@@ -472,7 +459,13 @@ def study_resource():
             "topic": topic or doc_title,
             "doc_title": doc_title,
             "resource_id": resource_id,
-            "provider": selected_provider,
+            "provider": used_provider,
+            "requested_provider": selected_provider,
+            "model": used_model,
+            "fallback_used": fallback_used,
+            "provider_error": provider_error,
+            "sources": sources,
+            "difficulty": difficulty if action in ('practice', 'mcqs') else None,
             "material": material
         })
 
@@ -549,3 +542,42 @@ def fetch_resource_content(resource_id):
         if conn:
             conn.close()
 
+
+@resources_bp.route('/classify/<int:resource_id>', methods=['POST'])
+def classify_resource(resource_id):
+    """Classify a resource (AI provider if configured, else keyword heuristic) and store the category."""
+    conn = None
+    try:
+        data = request.get_json(silent=True) or {}
+        conn = get_db_connection()
+        c = conn.cursor()
+        c.execute("SELECT * FROM resources WHERE resource_id = ?", (resource_id,))
+        res = c.fetchone()
+        if not res:
+            return jsonify({"error": "Resource not found"}), 404
+
+        category, method, used_provider, used_model = None, 'heuristic', None, None
+        name = (data.get('provider') or Config.AI_PROVIDER or 'google').strip().lower()
+        try:
+            provider = get_provider(name, api_key=data.get('api_key'), model_name=data.get('model'))
+            if provider.is_configured():
+                prompt = sa.build_classification_prompt(res['title'], res['file_name'] or '',
+                                                        res['description'] or '', res['extracted_text'] or '')
+                category = sa.parse_classification(provider.generate_response(prompt, system_prompt=sa.SYSTEM_PROMPT))
+                if category:
+                    method, used_provider, used_model = 'ai', name, getattr(provider, 'model_name', None)
+        except Exception as e:
+            logger.warning(f"Classification via {name} failed, using heuristic: {e}")
+        if not category:
+            category = sa.heuristic_classify(res['title'], res['file_name'] or '', res['description'] or '',
+                                             res['extracted_text'] or '', res['resource_type'] or '')
+        c.execute("UPDATE resources SET classification = ? WHERE resource_id = ?", (category, resource_id))
+        conn.commit()
+        return jsonify({"success": True, "resource_id": resource_id, "classification": category,
+                        "method": method, "provider": used_provider, "model": used_model})
+    except Exception as e:
+        logger.error(f"Error classifying resource #{resource_id}: {e}")
+        return jsonify({"error": str(e)}), 500
+    finally:
+        if conn:
+            conn.close()
