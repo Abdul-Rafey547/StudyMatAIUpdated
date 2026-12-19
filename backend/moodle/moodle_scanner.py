@@ -294,6 +294,11 @@ class MoodleScanner:
                 )
                 if task_row:
                     scanned_task_ids.append(task_row)
+                    c_cursor.execute(
+                        "UPDATE tasks SET time_limit_seconds = ?, attempts_allowed = ?, "
+                        "attempts_used = ?, max_grade = ? WHERE task_id = ?",
+                        (int(q.get('timelimit') or 0), int(q.get('attempts') or 0),
+                         len(attempts), float(q.get('grade') or 0), task_row))
 
             # 5. Discover Study Resources (API-first: course contents + resource list + assignment attachments)
             raw_resources = self.client.get_resources(course_ids)

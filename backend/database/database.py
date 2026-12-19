@@ -36,7 +36,11 @@ def init_db():
         'open_date': 'TEXT',
         'close_date': 'TEXT',
         'source': "TEXT DEFAULT 'api'",
-        'last_scanned_at': 'TIMESTAMP'
+        'last_scanned_at': 'TIMESTAMP',
+        'time_limit_seconds': 'INTEGER',
+        'attempts_allowed': 'INTEGER',
+        'attempts_used': 'INTEGER',
+        'max_grade': 'REAL'
     }
     c.execute("PRAGMA table_info(tasks)")
     existing_task_cols = [row['name'] for row in c.fetchall()]

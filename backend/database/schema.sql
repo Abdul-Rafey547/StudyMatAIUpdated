@@ -102,3 +102,28 @@ CREATE TABLE IF NOT EXISTS notes (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY(session_id) REFERENCES study_sessions(session_id)
 );
+
+CREATE TABLE IF NOT EXISTS practice_quizzes (
+    practice_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER NOT NULL,
+    resource_ids TEXT,
+    difficulty TEXT DEFAULT 'medium',
+    questions_json TEXT NOT NULL,
+    provider TEXT,
+    model TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(task_id) REFERENCES tasks(task_id)
+);
+
+CREATE TABLE IF NOT EXISTS practice_attempts (
+    attempt_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    practice_id INTEGER NOT NULL,
+    task_id INTEGER NOT NULL,
+    score INTEGER,
+    total INTEGER,
+    percent REAL,
+    weak_topics TEXT,
+    result_json TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(practice_id) REFERENCES practice_quizzes(practice_id)
+);
