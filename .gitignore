@@ -7,3 +7,4 @@ env/
 database/*.db
 .DS_Store
 *.log
+repopack-output.txt
