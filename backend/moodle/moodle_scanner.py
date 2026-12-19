@@ -348,20 +348,26 @@ class MoodleScanner:
                     extracted_text = existing['extracted_text'] or ""
                     is_scanned_img = existing['is_scanned_image'] or 0
 
+                ext_status = ext_error = ext_hash = None
                 needs_extract = (existing is None or changed or
                                  (not extracted_text and not is_scanned_img))
                 if (extract_text and needs_extract and item['direct_url'] and
                         item['availability_status'] == 'AVAILABLE' and
                         item['resource_type'] in ('PDF', 'DOCX', 'TXT')):
-                    extracted_text, is_scanned_img = self._extract_resource_text(
-                        item['direct_url'], item['resource_type'])
+                    ext_res = self._extract_resource(
+                        item['direct_url'], item['resource_type'], item['file_name'])
+                    extracted_text, is_scanned_img = ext_res.text, ext_res.is_scanned
+                    ext_status, ext_error, ext_hash = ext_res.status, ext_res.error, ext_res.content_hash
 
-                if extracted_text:
-                    ext_status = 'Completed'
-                elif is_scanned_img:
-                    ext_status = 'OCR required'
-                else:
-                    ext_status = 'Pending'
+                if ext_status is None:  # nothing downloaded this scan: derive from stored state
+                    if extracted_text:
+                        ext_status = 'Completed'
+                    elif is_scanned_img:
+                        ext_status = 'OCR required'
+                    elif existing and not changed and existing['extraction_status']:
+                        ext_status = existing['extraction_status']
+                    else:
+                        ext_status = 'Pending'
 
                 res_row = self._sync_resource_record(
                     c_cursor,
@@ -386,6 +392,8 @@ class MoodleScanner:
                         'file_modified': item.get('file_modified', 0),
                         'availability_info': item.get('availability_info', ''),
                         'extraction_status': ext_status,
+                        'extraction_error': ext_error,
+                        'content_hash': ext_hash,
                         'moodle_course_id': item.get('moodle_course_id'),
                     }
                 )
@@ -504,42 +512,20 @@ class MoodleScanner:
             if db_conn:
                 db_conn.close()
 
+    def _extract_resource(self, file_url: str, resource_type: str, file_name: str = ''):
+        """Authenticated download (token stays in the backend) + extraction. Returns ExtractionResult."""
+        from moodle.extractors import extract_document
+        content_bytes = self.client.get_resource_content(file_url)
+        return extract_document(content_bytes, resource_type, file_name)
+
     def _extract_resource_text(self, file_url: str, resource_type: str) -> Tuple[str, int]:
-        """Download and extract text from PDF or DOCX file."""
+        """Backward-compatible wrapper: (text, is_scanned_flag)."""
         try:
-            content_bytes = self.client.get_resource_content(file_url)
-            if not content_bytes:
-                return "", 0
-
-            stream = io.BytesIO(content_bytes)
-
-            if resource_type == 'PDF' and pypdf:
-                reader = pypdf.PdfReader(stream)
-                pages = []
-                for idx, page in enumerate(reader.pages):
-                    t = page.extract_text() or ''
-                    if t.strip():
-                        pages.append(f"[Page {idx + 1}]\n{t.strip()}")
-                if pages:
-                    return "\n\n".join(pages), 0
-                else:
-                    return "", 1  # Scanned image-only PDF
-
-            elif resource_type in ('DOCX', 'DOC') and docx:
-                doc = docx.Document(stream)
-                paras = [p.text for p in doc.paragraphs if p.text.strip()]
-                return "\n\n".join(paras), 0
-
-            elif resource_type == 'TXT':
-                try:
-                    return content_bytes.decode('utf-8'), 0
-                except UnicodeDecodeError:
-                    return content_bytes.decode('latin-1', errors='ignore'), 0
-
+            res = self._extract_resource(file_url, resource_type)
+            return res.text, res.is_scanned
         except Exception as e:
             logger.warning(f"[Scanner] Could not extract text from {file_url}: {e}")
-
-        return "", 0
+            return "", 0
 
     def _sync_task_record(self, cursor, course_id: int, moodle_activity_id: str,
                           task_type: str, title: str, description: str, due_date: Optional[str],
@@ -636,7 +622,7 @@ class MoodleScanner:
         """
         extra = extra or {}
         extra_cols = ['cmid', 'module_type', 'file_extension', 'file_size_bytes', 'file_modified',
-                      'availability_info', 'extraction_status', 'moodle_course_id']
+                      'availability_info', 'extraction_status', 'extraction_error', 'moodle_course_id']
         extra_vals = [extra.get(c) for c in extra_cols]
         existing = self._find_resource(cursor, moodle_url, moodle_resource_id, course_id)
 
@@ -653,12 +639,13 @@ class MoodleScanner:
                     file_name = ?, mime_type = ?, file_size = ?,
                     description = ?, direct_url = ?, availability_status = ?,
                     extracted_text = ?, is_scanned_image = ?, {set_extra},
-                    content_hash = CASE WHEN ? THEN NULL ELSE content_hash END,
+                    content_hash = CASE WHEN ? IS NOT NULL THEN ? WHEN ? THEN NULL ELSE content_hash END,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE resource_id = ?
             """, (course_id, moodle_resource_id, title, resource_type, file_name, mime_type, file_size,
                   description, direct_url, availability_status,
-                  saved_text, is_scanned_image, *extra_vals, 1 if replace_text else 0, res_id))
+                  saved_text, is_scanned_image, *extra_vals, extra.get('content_hash'), extra.get('content_hash'),
+                  1 if replace_text else 0, res_id))
             return res_id
 
         cols = ['course_id', 'moodle_resource_id', 'title', 'resource_type', 'file_name', 'mime_type',
@@ -667,6 +654,8 @@ class MoodleScanner:
         vals = [course_id, moodle_resource_id, title, resource_type, file_name, mime_type,
                 file_size, description, moodle_url, direct_url, availability_status,
                 extracted_text, is_scanned_image] + extra_vals
+        cols.append('content_hash')
+        vals.append(extra.get('content_hash'))
         cursor.execute(
             f"INSERT INTO resources ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
             tuple(vals))

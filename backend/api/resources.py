@@ -509,45 +509,37 @@ def fetch_resource_content(resource_id):
         if not content_bytes:
             return jsonify({"error": "Failed to download resource content from Moodle. Check authentication or file permissions."}), 502
 
-        r_type = (res['resource_type'] or 'PDF').upper()
-        extracted_text = ""
-        is_scanned = 0
+        from moodle.extractors import extract_document, sha256
+        force = bool((request.get_json(silent=True) or {}).get('force'))
+        if (not force and res['content_hash'] and res['content_hash'] == sha256(content_bytes)
+                and (res['extracted_text'] or res['is_scanned_image'])):
+            # Unchanged file: skip re-extraction
+            text = res['extracted_text'] or ''
+            return jsonify({
+                "success": True, "resource_id": resource_id, "unchanged": True,
+                "extraction_status": res['extraction_status'],
+                "extracted_text": text, "word_count": len(text.split()),
+                "is_scanned_image": bool(res['is_scanned_image'])
+            })
 
-        stream = io.BytesIO(content_bytes)
-        if r_type == 'PDF' and pypdf:
-            reader = pypdf.PdfReader(stream)
-            pages = []
-            for idx, p in enumerate(reader.pages):
-                t = p.extract_text() or ''
-                if t.strip():
-                    pages.append(f"[Page {idx + 1}]\n{t.strip()}")
-            if pages:
-                extracted_text = "\n\n".join(pages)
-            else:
-                is_scanned = 1
-        elif r_type in ('DOCX', 'DOC') and docx:
-            doc = docx.Document(stream)
-            paras = [p.text for p in doc.paragraphs if p.text.strip()]
-            extracted_text = "\n\n".join(paras)
-        elif r_type == 'TXT':
-            try:
-                extracted_text = content_bytes.decode('utf-8')
-            except UnicodeDecodeError:
-                extracted_text = content_bytes.decode('latin-1', errors='ignore')
-
+        result = extract_document(content_bytes, res['resource_type'] or '', res['file_name'] or '')
         c.execute("""
             UPDATE resources
-            SET extracted_text = ?, is_scanned_image = ?, updated_at = CURRENT_TIMESTAMP
+            SET extracted_text = ?, is_scanned_image = ?, extraction_status = ?,
+                extraction_error = ?, content_hash = ?, updated_at = CURRENT_TIMESTAMP
             WHERE resource_id = ?
-        """, (extracted_text, is_scanned, resource_id))
+        """, (result.text, result.is_scanned, result.status, result.error,
+              result.content_hash, resource_id))
         conn.commit()
 
         return jsonify({
-            "success": True,
+            "success": result.status == 'Completed',
             "resource_id": resource_id,
-            "extracted_text": extracted_text,
-            "word_count": len(extracted_text.split()) if extracted_text else 0,
-            "is_scanned_image": bool(is_scanned)
+            "extraction_status": result.status,
+            "error": result.error or None,
+            "extracted_text": result.text,
+            "word_count": len(result.text.split()) if result.text else 0,
+            "is_scanned_image": bool(result.is_scanned)
         })
 
     except Exception as e:
